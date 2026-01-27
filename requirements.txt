@@ -1,2 +1,4 @@
+pydantic
+pandas
 pyecharts
 snapshot_selenium

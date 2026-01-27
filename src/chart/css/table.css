@@ -1,0 +1,27 @@
+table.fl-table {
+	font-family: "Segoe UI", Arial, sans-serif;
+	border-collapse: collapse;
+	width: 100%;
+	background-color: #ffffff;
+	box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+}
+table.fl-table th,
+table.fl-table td {
+	border: 1px solid #e0e0e0;
+	text-align: left;
+	padding: 10px 12px;
+	font-size: 15px;
+}
+table.fl-table th {
+	background-color: #b7e4c7;
+	color: #222;
+	font-weight: bold;
+}
+
+table.fl-table tr:nth-child(even) {
+	background-color: #d8f3dc;
+}
+table.fl-table tr:hover {
+	background-color: #95d5b2;
+	transition: background 0.2s;
+}

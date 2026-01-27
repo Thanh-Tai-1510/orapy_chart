@@ -3,6 +3,8 @@
 
 import gc
 import os
+import tempfile
+from pathlib import Path
 from pyecharts.charts import Bar
 from pyecharts import options as opts
 from pyecharts.commons.utils import JsCode
@@ -55,34 +57,24 @@ class BarChart(BaseChart):
 
     def render_base64(self, horizontal=False, show_label: bool = False):
         import base64
-        import uuid
 
         try:
+            with tempfile.TemporaryDirectory(prefix="orapy_chart_") as tmpdir:
+                tmpdir_path = Path(tmpdir)
+                tmp_html = tmpdir_path / "chart.html"
+                tmp_png = tmpdir_path / "chart.png"
 
-            unique_id = uuid.uuid4().hex
-            tmp_html = f"_tmp_chart_{unique_id}.html"
-            tmp_png = f"_tmp_chart_{unique_id}.png"
+                self._build_bar_chart(
+                    horizontal=horizontal,
+                    show_label=show_label,
+                    for_image=True,
+                    render_path=str(tmp_html),
+                )
 
-            self._build_bar_chart(
-                horizontal=horizontal,
-                show_label=show_label,
-                for_image=True,
-                render_path=tmp_html,
-            )
+                make_snapshot(snapshot, str(tmp_html), str(tmp_png))
+                img_base64 = base64.b64encode(tmp_png.read_bytes()).decode("utf-8")
 
-            make_snapshot(snapshot, tmp_html, tmp_png)
-
-            with open(tmp_png, "rb") as f:
-                img_base64 = base64.b64encode(f.read()).decode("utf-8")
-
-            os.remove(tmp_html)
-            os.remove(tmp_png)
-
-            # Release memory
-            del tmp_html, tmp_png
             gc.collect()
-
-            # Return the base64 encoded image
             return img_base64
         except Exception as e:
             raise RuntimeError(f"BarChart renders base64 failed.\nError: {str(e)}")
@@ -140,7 +132,6 @@ class BarChart(BaseChart):
 
         return new_df, categories
 
-
     def _format_large_numbers(self, value):
         """Format large numbers with K/M/B suffixes"""
         if value >= 1000000000:
@@ -157,20 +148,33 @@ class BarChart(BaseChart):
         if getattr(self.chart_model, "y_axis_format_large_numbers", True):
             # Create a copy of the data to avoid modifying the original
             formatted_df = df.copy()
-            
+
             # Format y-axis columns
             for col in self.chart_model.y_axis:
                 if col in formatted_df.columns:
-                    formatted_df[col] = formatted_df[col].apply(self._format_large_numbers)
-            
+                    formatted_df[col] = formatted_df[col].apply(
+                        self._format_large_numbers
+                    )
+
             return formatted_df
         return df
 
-    def _build_bar_chart(self, horizontal=False, show_label=False, for_image=False, render_path: str = None) -> Bar:
-        # Calculate width to accommodate large numbers
-        chart_width = "1200px" if for_image else "100%"
-        chart_height = f"{self.chart_model.size.height}px"
-        
+    def _build_bar_chart(
+        self,
+        horizontal=False,
+        show_label=False,
+        for_image=False,
+        render_path: str = None,
+    ) -> Bar:
+        # When rendering to PNG (headless snapshot), use fixed pixel size for crisp output.
+        # Control output size via ChartModel.size.width/height.
+        if for_image:
+            chart_width = f"{getattr(self.chart_model.size, 'width', 1200)}px"
+            chart_height = f"{getattr(self.chart_model.size, 'height', 500)}px"
+        else:
+            chart_width = "100%"
+            chart_height = f"{self.chart_model.size.height}px"
+
         bar = Bar(
             init_opts=opts.InitOpts(
                 width=chart_width,
@@ -185,15 +189,18 @@ class BarChart(BaseChart):
         for column in self.chart_model.y_axis:
             # Add formatter for bar labels if K/M/B formatting is enabled
             label_formatter = None
-            if show_label and getattr(self.chart_model, "y_axis_format_large_numbers", True):
-                label_formatter = JsCode("function(params) { var value = params.value; if (value >= 1000000000) { return (value / 1000000000).toFixed(1) + 'B'; } else if (value >= 1000000) { return (value / 1000000).toFixed(1) + 'M'; } else if (value >= 1000) { return (value / 1000).toFixed(1) + 'K'; } else { return value.toString(); } }")
-            
+            if show_label and getattr(
+                self.chart_model, "y_axis_format_large_numbers", True
+            ):
+                label_formatter = JsCode(
+                    "function(params) { var value = params.value; if (value >= 1000000000) { return (value / 1000000000).toFixed(1) + 'B'; } else if (value >= 1000000) { return (value / 1000000).toFixed(1) + 'M'; } else if (value >= 1000) { return (value / 1000).toFixed(1) + 'K'; } else { return value.toString(); } }"
+                )
+
             bar.add_yaxis(
                 column,
                 new_df[column].to_list(),
                 label_opts=opts.LabelOpts(
-                    is_show=show_label,
-                    formatter=label_formatter
+                    is_show=show_label, formatter=label_formatter
                 ),
             )
 
@@ -216,7 +223,7 @@ class BarChart(BaseChart):
                 is_show=getattr(self.chart_model, "show_grid", False)
             ),
         )
-        
+
         # Add y-axis with our custom formatter
         opts_dict["yaxis_opts"] = opts.AxisOpts(
             is_show=self.chart_model.show_y_axis,
@@ -224,17 +231,19 @@ class BarChart(BaseChart):
                 is_show=getattr(self.chart_model, "show_y_label", True),
                 font_size=getattr(self.chart_model, "y_axis_font_size", 14),
                 margin=getattr(self.chart_model, "y_axis_margin", 8),
-                formatter=JsCode("function(value){return value>=1000000000?(value/1000000000).toFixed(1)+'B':value>=1000000?(value/1000000).toFixed(1)+'M':value>=1000?(value/1000).toFixed(1)+'K':value}") if getattr(self.chart_model, "y_axis_format_large_numbers", True) else None,
+                formatter=(
+                    JsCode(
+                        "function(value){return value>=1000000000?(value/1000000000).toFixed(1)+'B':value>=1000000?(value/1000000).toFixed(1)+'M':value>=1000?(value/1000).toFixed(1)+'K':value}"
+                    )
+                    if getattr(self.chart_model, "y_axis_format_large_numbers", True)
+                    else None
+                ),
             ),
             splitline_opts=opts.SplitLineOpts(
                 is_show=getattr(self.chart_model, "show_grid", False)
             ),
-            axisline_opts=opts.AxisLineOpts(
-                linestyle_opts=opts.LineStyleOpts(width=1)
-            ),
-            axistick_opts=opts.AxisTickOpts(
-                is_align_with_label=True
-            ),
+            axisline_opts=opts.AxisLineOpts(linestyle_opts=opts.LineStyleOpts(width=1)),
+            axistick_opts=opts.AxisTickOpts(is_align_with_label=True),
             min_=0,  # Set minimum to 0
             max_=None,  # Let ECharts auto-calculate max based on data
         )
@@ -246,10 +255,22 @@ class BarChart(BaseChart):
                 is_show=self.chart_model.show_y_axis,
                 axislabel_opts=opts.LabelOpts(
                     is_show=getattr(self.chart_model, "show_y_label", True),
-                    font_size=max(getattr(self.chart_model, "y_axis_font_size", 14), 14),  # Ensure minimum 14 for PNG
-                    margin=max(getattr(self.chart_model, "y_axis_margin", 8), 25),  # Ensure minimum 25 for PNG
+                    font_size=max(
+                        getattr(self.chart_model, "y_axis_font_size", 14), 14
+                    ),  # Ensure minimum 14 for PNG
+                    margin=max(
+                        getattr(self.chart_model, "y_axis_margin", 8), 25
+                    ),  # Ensure minimum 25 for PNG
                     rotate=0,  # No rotation to prevent truncation
-                    formatter=JsCode("function(value){return value>=1000000000?(value/1000000000).toFixed(1)+'B':value>=1000000?(value/1000000).toFixed(1)+'M':value>=1000?(value/1000).toFixed(1)+'K':value}") if getattr(self.chart_model, "y_axis_format_large_numbers", True) else None,
+                    formatter=(
+                        JsCode(
+                            "function(value){return value>=1000000000?(value/1000000000).toFixed(1)+'B':value>=1000000?(value/1000000).toFixed(1)+'M':value>=1000?(value/1000).toFixed(1)+'K':value}"
+                        )
+                        if getattr(
+                            self.chart_model, "y_axis_format_large_numbers", True
+                        )
+                        else None
+                    ),
                 ),
                 splitline_opts=opts.SplitLineOpts(
                     is_show=getattr(self.chart_model, "show_grid", False)
@@ -257,16 +278,10 @@ class BarChart(BaseChart):
                 axisline_opts=opts.AxisLineOpts(
                     linestyle_opts=opts.LineStyleOpts(width=1)
                 ),
-                axistick_opts=opts.AxisTickOpts(
-                    is_align_with_label=True
-                ),
+                axistick_opts=opts.AxisTickOpts(is_align_with_label=True),
                 min_=0,  # Set minimum to 0
                 max_=None,  # Let ECharts auto-calculate max based on data
             )
-            
-
-            
-
 
         bar.set_global_opts(**opts_dict)
         bar.set_colors(self.colors)
